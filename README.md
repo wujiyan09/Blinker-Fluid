@@ -164,7 +164,7 @@ Everything needed to build is in this repository. The packaging steps below crea
 
 ### Requirements
 
-- A Mac with **Xcode 16.2** (the releases are built with the iOS 18.2 SDK). If several Xcode versions are installed, select it with `export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`, using the path of your Xcode 16.2.
+- A Mac with **Xcode 26 or later, using an iOS 26 or later SDK**. If several Xcode versions are installed, select the chosen installation with `export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`, using its actual path.
 - [depot_tools](https://chromium.googlesource.com/chromium/tools/depot_tools.git) on your `PATH`.
 - [`ldid`](https://github.com/ProcursusTeam/ldid) on your `PATH` (for example `brew install ldid`).
 - About **120 GB** of free disk space. The first build takes several hours.
@@ -191,6 +191,8 @@ gclient runhooks
 ### 2. Select one package family
 
 **Main release (iOS 14 and later):**
+
+The iOS 26 Liquid Glass controls use SDK 26 APIs guarded by `@available(iOS 26.0, *)`; earlier supported iOS versions retain the existing UIKit styling. The deployment target remains iOS 14.0.
 
 ```sh
 OUT=blink15

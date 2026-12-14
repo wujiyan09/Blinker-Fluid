@@ -553,6 +553,78 @@ static void BlinkSetSearchPlaceholder(UITextField* field, UIColor* color) {
           attributes:@{NSForegroundColorAttributeName : color}];
 }
 
+// iOS 26 renders native browser actions as Liquid Glass while earlier iOS
+// versions keep the existing UIKit button appearance.
+static void BlinkConfigureGlassButton(UIButton* button, BOOL prominent) {
+  if (!button) {
+    return;
+  }
+  if (@available(iOS 26.0, *)) {
+    UIFont* titleFont = button.titleLabel.font;
+    UIButtonConfiguration* configuration =
+        prominent ? [UIButtonConfiguration prominentGlassButtonConfiguration]
+                  : [UIButtonConfiguration glassButtonConfiguration];
+    configuration.title = button.currentTitle;
+    configuration.image = button.currentImage;
+    UIColor* foreground = [button titleColorForState:UIControlStateNormal];
+    configuration.baseForegroundColor =
+        foreground ?: button.tintColor ?: UIColor.labelColor;
+    configuration.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    configuration.imagePadding =
+        configuration.title.length && configuration.image ? 8 : 0;
+    UIEdgeInsets insets = button.contentEdgeInsets;
+    const BOOL isRTL = button.effectiveUserInterfaceLayoutDirection ==
+                       UIUserInterfaceLayoutDirectionRightToLeft;
+    configuration.contentInsets = NSDirectionalEdgeInsetsMake(
+        insets.top, isRTL ? insets.right : insets.left, insets.bottom,
+        isRTL ? insets.left : insets.right);
+    button.backgroundColor = UIColor.clearColor;
+    button.configuration = configuration;
+    if (titleFont) {
+      button.titleLabel.font = titleFont;
+    }
+  }
+}
+
+// Add one Liquid Glass backing beneath a custom control surface. Standard
+// UIKit navigation bars, alerts, and sheets use their system iOS 26 material.
+static UIVisualEffectView* BlinkInstallGlassEffect(UIView* surface,
+                                                   CGFloat cornerRadius,
+                                                   BOOL interactive) {
+  if (!surface) {
+    return nil;
+  }
+  if (@available(iOS 26.0, *)) {
+    constexpr NSInteger kGlassEffectTag = 0xB126;
+    UIVisualEffectView* glass =
+        (UIVisualEffectView*)[surface viewWithTag:kGlassEffectTag];
+    if (!glass) {
+      UIGlassEffect* effect = [[UIGlassEffect alloc] init];
+      effect.isInteractive = interactive;
+      glass = [[UIVisualEffectView alloc] initWithEffect:effect];
+      glass.tag = kGlassEffectTag;
+      glass.userInteractionEnabled = NO;
+      glass.clipsToBounds = YES;
+      glass.layer.cornerRadius = cornerRadius;
+      if (@available(iOS 13.0, *)) {
+        glass.layer.cornerCurve = kCACornerCurveContinuous;
+      }
+      glass.translatesAutoresizingMaskIntoConstraints = NO;
+      [surface insertSubview:glass atIndex:0];
+      [NSLayoutConstraint activateConstraints:@[
+        [glass.topAnchor constraintEqualToAnchor:surface.topAnchor],
+        [glass.leadingAnchor constraintEqualToAnchor:surface.leadingAnchor],
+        [glass.trailingAnchor constraintEqualToAnchor:surface.trailingAnchor],
+        [glass.bottomAnchor constraintEqualToAnchor:surface.bottomAnchor],
+      ]];
+    }
+    surface.backgroundColor = UIColor.clearColor;
+    surface.opaque = NO;
+    return glass;
+  }
+  return nil;
+}
+
 static UIImage* BlinkCircularMenuIcon(UIImage* source) {
   if (!source) {
     return nil;
@@ -1335,6 +1407,7 @@ extern "C" void BlinkNotifyPopupBlocked(const char* host, const char* url) {
       bar.translatesAutoresizingMaskIntoConstraints = NO;
       bar.backgroundColor = [UIColor colorWithWhite:0.12 alpha:0.97];
       bar.layer.cornerRadius = 14;
+      BlinkInstallGlassEffect(bar, 14, NO);
       bar.layer.shadowColor = UIColor.blackColor.CGColor;
       bar.layer.shadowOpacity = 0.3;
       bar.layer.shadowRadius = 8;
@@ -1363,6 +1436,7 @@ extern "C" void BlinkNotifyPopupBlocked(const char* host, const char* url) {
       [allow setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
       allow.backgroundColor = [UIColor colorWithWhite:0.24 alpha:1.0];
       allow.layer.cornerRadius = 8;
+      BlinkConfigureGlassButton(allow, YES);
       allow.accessibilityIdentifier = @"BlinkerPopupAllow";
       [allow setContentHuggingPriority:UILayoutPriorityRequired
                                forAxis:UILayoutConstraintAxisHorizontal];
@@ -1375,6 +1449,7 @@ extern "C" void BlinkNotifyPopupBlocked(const char* host, const char* url) {
       close.titleLabel.font = [UIFont systemFontOfSize:15];
       [close setTitleColor:[UIColor colorWithWhite:0.7 alpha:1.0]
                   forState:UIControlStateNormal];
+      BlinkConfigureGlassButton(close, NO);
       [close setContentHuggingPriority:UILayoutPriorityRequired
                                forAxis:UILayoutConstraintAxisHorizontal];
       [close addTarget:[BlinkerPopupBarTarget shared]
@@ -1553,6 +1628,7 @@ extern "C" void BlinkShowExtensionNotification(const char* extension_id,
     banner.translatesAutoresizingMaskIntoConstraints = NO;
     banner.backgroundColor = [UIColor colorWithWhite:0.12 alpha:0.97];
     banner.layer.cornerRadius = 14;
+    BlinkInstallGlassEffect(banner, 14, NO);
     banner.layer.shadowColor = UIColor.blackColor.CGColor;
     banner.layer.shadowOpacity = 0.35;
     banner.layer.shadowRadius = 10;
@@ -1607,6 +1683,7 @@ extern "C" void BlinkShowExtensionNotification(const char* extension_id,
     [close addTarget:[BlinkerNotificationTarget shared]
                   action:@selector(closeTapped:)
         forControlEvents:UIControlEventTouchUpInside];
+    BlinkConfigureGlassButton(close, NO);
 
     UIStackView* row = [[UIStackView alloc] init];
     row.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1647,6 +1724,7 @@ extern "C" void BlinkShowExtensionNotification(const char* extension_id,
         [action setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         action.backgroundColor = [UIColor colorWithWhite:0.22 alpha:1.0];
         action.layer.cornerRadius = 8;
+        BlinkConfigureGlassButton(action, NO);
         action.tag = index++;
         [action.heightAnchor constraintEqualToConstant:34].active = YES;
         [action addTarget:[BlinkerNotificationTarget shared]
@@ -2357,6 +2435,7 @@ class BlinkFindObserver : public content::WebContentsObserver {
     _field.delegate = self;
     _field.backgroundColor = [UIColor colorWithWhite:0.2 alpha:1.0];
     _field.layer.cornerRadius = 9;
+    BlinkInstallGlassEffect(_field, 9, YES);
     _field.font = [UIFont systemFontOfSize:15];
     _field.textColor = UIColor.whiteColor;
     _field.tintColor = BlinkerAccentColor();
@@ -2396,6 +2475,7 @@ class BlinkFindObserver : public content::WebContentsObserver {
     [done addTarget:self
                   action:@selector(finish)
         forControlEvents:UIControlEventTouchUpInside];
+    BlinkConfigureGlassButton(done, YES);
 
     UIStackView* row = [[UIStackView alloc]
         initWithArrangedSubviews:@[ _field, _count, up, down, done ]];
@@ -2426,6 +2506,7 @@ class BlinkFindObserver : public content::WebContentsObserver {
   UIButton* button = [UIButton buttonWithType:UIButtonTypeSystem];
   [button setImage:BlinkChevronImage(up) forState:UIControlStateNormal];
   button.tintColor = UIColor.whiteColor;
+  BlinkConfigureGlassButton(button, NO);
   button.accessibilityLabel =
       BlinkL(up ? @"Previous Match" : @"Next Match");
   [button.widthAnchor constraintEqualToConstant:34].active = YES;
@@ -2945,10 +3026,14 @@ extern "C" void BlinkOverscrollPull(float pull_points, bool allowed) {
   bar.tintColor = [UIColor whiteColor];
   if (@available(iOS 13.0, *)) {
     UINavigationBarAppearance* ap = [[UINavigationBarAppearance alloc] init];
-    [ap configureWithOpaqueBackground];
-    // Компактні рядки міняють лиш щільність таблиці і не мають тихо
-    // перефарбувати панель навігації.
-    ap.backgroundColor = barColor;
+    if (@available(iOS 26.0, *)) {
+      // Keep the platform default material so iOS 26 can render the native
+      // Liquid Glass navigation bar.
+      [ap configureWithDefaultBackground];
+    } else {
+      [ap configureWithOpaqueBackground];
+      ap.backgroundColor = barColor;
+    }
     ap.titleTextAttributes =
         @{NSForegroundColorAttributeName : UIColor.whiteColor};
     bar.standardAppearance = ap;
@@ -3386,9 +3471,11 @@ typedef NS_ENUM(NSInteger, BlinkTabState) {
         [[UIColor colorWithWhite:0.5 alpha:1] colorWithAlphaComponent:0.6];
     _closeButton.layer.cornerRadius = 12;
     _closeButton.clipsToBounds = YES;
+    BlinkConfigureGlassButton(_closeButton, NO);
     _closeButton.accessibilityLabel = BlinkL(@"Close");
     UIStackView* caption = [[UIStackView alloc]
         initWithArrangedSubviews:@[ _faviconView, _titleLabel ]];
+    BlinkInstallGlassEffect(caption, 10, NO);
     caption.spacing = 5;
     caption.alignment = UIStackViewAlignmentCenter;
     caption.tag = 7;
@@ -3547,9 +3634,13 @@ typedef NS_ENUM(NSInteger, BlinkTabState) {
   UIView* bar = [[UIView alloc] init];
   bar.translatesAutoresizingMaskIntoConstraints = NO;
   bar.backgroundColor = [UIColor colorWithWhite:0.09 alpha:1];
+  BlinkInstallGlassEffect(bar, 0, NO);
   UIView* line = [[UIView alloc] init];
   line.translatesAutoresizingMaskIntoConstraints = NO;
   line.backgroundColor = [UIColor colorWithWhite:0.2 alpha:1];
+  if (@available(iOS 26.0, *)) {
+    line.hidden = YES;
+  }
   [bar addSubview:line];
   [self.view addSubview:bar];
 
@@ -3563,6 +3654,7 @@ typedef NS_ENUM(NSInteger, BlinkTabState) {
   add.tintColor = UIColor.whiteColor;
   add.backgroundColor = BlinkerThemeColor();
   add.layer.cornerRadius = 25;
+  BlinkConfigureGlassButton(add, YES);
   add.translatesAutoresizingMaskIntoConstraints = NO;
   add.accessibilityLabel = BlinkL(@"New Tab");
   [add addTarget:self action:@selector(add) forControlEvents:UIControlEventTouchUpInside];
@@ -3571,6 +3663,7 @@ typedef NS_ENUM(NSInteger, BlinkTabState) {
   [done setTitle:BlinkL(@"Done") forState:UIControlStateNormal];
   done.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
   [done setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+  BlinkConfigureGlassButton(done, NO);
   done.translatesAutoresizingMaskIntoConstraints = NO;
   [done addTarget:self action:@selector(done) forControlEvents:UIControlEventTouchUpInside];
   [bar addSubview:_privateIcon];
@@ -3834,6 +3927,10 @@ typedef NS_ENUM(NSInteger, BlinkTabState) {
     }
     _search.layer.borderWidth = 1;
     _search.layer.borderColor = BlinkerAccentColor().CGColor;
+    if (@available(iOS 26.0, *)) {
+      _search.layer.borderWidth = 0;
+      BlinkInstallGlassEffect(_search, 26, YES);
+    }
     if (@available(iOS 13.0, *)) {
     } else {
       _search.keyboardAppearance = UIKeyboardAppearanceDark;
@@ -3953,6 +4050,7 @@ typedef NS_ENUM(NSInteger, BlinkTabState) {
     }
     iconSurface.layer.borderWidth = 1;
     iconSurface.layer.borderColor = BlinkerAccentColor().CGColor;
+    BlinkInstallGlassEffect(iconSurface, 29, NO);
     UILabel* monogram = [[UILabel alloc] init];
     monogram.translatesAutoresizingMaskIntoConstraints = NO;
     monogram.text = initial;
@@ -4286,6 +4384,7 @@ typedef NS_ENUM(NSInteger, BlinkTabState) {
   _suggestions.separatorColor = [UIColor colorWithWhite:0.2 alpha:1.0];
   _suggestions.layer.cornerRadius = 12;
   _suggestions.clipsToBounds = YES;
+  BlinkInstallGlassEffect(_suggestions, 12, YES);
   _suggestions.hidden = YES;
   _suggestions.translatesAutoresizingMaskIntoConstraints = NO;
   [self addSubview:_suggestions];
@@ -4641,6 +4740,7 @@ static void BlinkShowActionBar(UIWindow* window,
   bar.translatesAutoresizingMaskIntoConstraints = NO;
   bar.backgroundColor = [UIColor colorWithWhite:0.12 alpha:0.97];
   bar.layer.cornerRadius = 14;
+  BlinkInstallGlassEffect(bar, 14, NO);
   bar.layer.shadowColor = UIColor.blackColor.CGColor;
   bar.layer.shadowOpacity = 0.3;
   bar.layer.shadowRadius = 8;
@@ -4670,6 +4770,7 @@ static void BlinkShowActionBar(UIWindow* window,
     [button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     button.backgroundColor = [UIColor colorWithWhite:0.24 alpha:1.0];
     button.layer.cornerRadius = 8;
+    BlinkConfigureGlassButton(button, YES);
     button.accessibilityIdentifier = @"BlinkerActionBarButton";
     [button setContentHuggingPriority:UILayoutPriorityRequired
                               forAxis:UILayoutConstraintAxisHorizontal];
@@ -4686,6 +4787,7 @@ static void BlinkShowActionBar(UIWindow* window,
   close.titleLabel.font = [UIFont systemFontOfSize:15];
   [close setTitleColor:[UIColor colorWithWhite:0.7 alpha:1.0]
               forState:UIControlStateNormal];
+  BlinkConfigureGlassButton(close, NO);
   [close setContentHuggingPriority:UILayoutPriorityRequired
                            forAxis:UILayoutConstraintAxisHorizontal];
   [close addTarget:bar
@@ -5250,8 +5352,12 @@ static NSAttributedString* BlinkUpdateInline(NSString* line,
   UINavigationBar* bar = self.navigationController.navigationBar;
   if (@available(iOS 13.0, *)) {
     UINavigationBarAppearance* ap = [[UINavigationBarAppearance alloc] init];
-    [ap configureWithOpaqueBackground];
-    ap.backgroundColor = BlinkerThemeColor();
+    if (@available(iOS 26.0, *)) {
+      [ap configureWithDefaultBackground];
+    } else {
+      [ap configureWithOpaqueBackground];
+      ap.backgroundColor = BlinkerThemeColor();
+    }
     ap.titleTextAttributes =
         @{NSForegroundColorAttributeName : UIColor.whiteColor};
     bar.standardAppearance = ap;
@@ -5279,6 +5385,7 @@ static NSAttributedString* BlinkUpdateInline(NSString* line,
   UIView* footer = [[UIView alloc] init];
   footer.translatesAutoresizingMaskIntoConstraints = NO;
   footer.backgroundColor = [UIColor colorWithWhite:0.12 alpha:1.0];
+  BlinkInstallGlassEffect(footer, 0, NO);
   [self.view addSubview:footer];
   UIStackView* buttons = [[UIStackView alloc] init];
   buttons.axis = UILayoutConstraintAxisVertical;
@@ -5379,6 +5486,7 @@ static NSAttributedString* BlinkUpdateInline(NSString* line,
         [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
     primary.backgroundColor = BlinkerThemeColor();
     primary.layer.cornerRadius = 14;
+    BlinkConfigureGlassButton(primary, YES);
     [primary.heightAnchor constraintEqualToConstant:50].active = YES;
     [primary addTarget:self
                   action:@selector(primaryTapped)
@@ -5391,6 +5499,7 @@ static NSAttributedString* BlinkUpdateInline(NSString* line,
   [close setTitleColor:[UIColor colorWithWhite:0.75 alpha:1.0]
               forState:UIControlStateNormal];
   close.titleLabel.font = [UIFont systemFontOfSize:17];
+  BlinkConfigureGlassButton(close, NO);
   [close.heightAnchor constraintEqualToConstant:44].active = YES;
   [close addTarget:self
                 action:@selector(closeTapped)
@@ -5882,6 +5991,7 @@ static NSAttributedString* BlinkUpdateInline(NSString* line,
   unlock.tintColor = UIColor.whiteColor;
   unlock.backgroundColor = BlinkerAccentColor();
   unlock.layer.cornerRadius = 14;
+  BlinkConfigureGlassButton(unlock, YES);
   unlock.translatesAutoresizingMaskIntoConstraints = NO;
   [unlock addTarget:self
                 action:@selector(unlockBlinker)
@@ -6017,6 +6127,7 @@ static NSAttributedString* BlinkUpdateInline(NSString* line,
                 action:action
       forControlEvents:UIControlEventTouchUpInside];
 #endif
+  BlinkConfigureGlassButton(button, NO);
   return button;
 }
 
@@ -6028,6 +6139,12 @@ static NSAttributedString* BlinkUpdateInline(NSString* line,
                            forAxis:UILayoutConstraintAxisHorizontal];
   field.delegate = self;
   field.borderStyle = UITextBorderStyleRoundedRect;
+  if (@available(iOS 26.0, *)) {
+    field.borderStyle = UITextBorderStyleNone;
+    field.backgroundColor = UIColor.clearColor;
+    field.layer.cornerRadius = 16;
+    BlinkInstallGlassEffect(field, 16, YES);
+  }
   if (@available(iOS 13.0, *)) {
   } else {
     // На iOS 12 темної теми нема. Поле те саме, лише кольори як у темній.
@@ -6202,6 +6319,7 @@ static NSAttributedString* BlinkUpdateInline(NSString* line,
   toolbarBackgroundView.layer.backgroundColor =
       [ContentShellWindowDelegate backgroundColorDefault].CGColor;
   toolbarBackgroundView.opaque = YES;
+  BlinkInstallGlassEffect(toolbarBackgroundView, 0, NO);
 
   // На iOS 11 і 12 колір UIStackView може дати прозору чи чорну панель, тож за
   // вмістом лежить звичайний UIView з кольором.
@@ -6223,6 +6341,14 @@ static NSAttributedString* BlinkUpdateInline(NSString* line,
         constraintEqualToAnchor:toolbarBackgroundView.trailingAnchor],
   ]];
   self.toolbarPaintView = paintView;
+  if (@available(iOS 26.0, *)) {
+    toolbarBackgroundView.backgroundColor = UIColor.clearColor;
+    toolbarBackgroundView.layer.backgroundColor = UIColor.clearColor.CGColor;
+    toolbarBackgroundView.opaque = NO;
+    paintView.backgroundColor = UIColor.clearColor;
+    paintView.layer.backgroundColor = UIColor.clearColor.CGColor;
+    paintView.opaque = NO;
+  }
   toolbarBackgroundView.alignment = UIStackViewAlignmentBottom;
   toolbarBackgroundView.axis = UILayoutConstraintAxisHorizontal;
 
@@ -6240,6 +6366,11 @@ static NSAttributedString* BlinkUpdateInline(NSString* line,
   toolbarContentView.backgroundColor = toolbarColor;
   toolbarContentView.layer.backgroundColor = toolbarColor.CGColor;
   toolbarContentView.opaque = YES;
+  if (@available(iOS 26.0, *)) {
+    toolbarContentView.backgroundColor = UIColor.clearColor;
+    toolbarContentView.layer.backgroundColor = UIColor.clearColor.CGColor;
+    toolbarContentView.opaque = NO;
+  }
 
 #if BUILDFLAG(IS_IOS_TVOS)
   toolbarContentView.userInteractionEnabled = NO;
@@ -8346,6 +8477,14 @@ NSString* BlinkerExtensionURL(const std::string& id,
   _toolbarContentView.backgroundColor = color;
   _toolbarContentView.layer.backgroundColor = color.CGColor;
   _toolbarPaintView.backgroundColor = color;
+  if (@available(iOS 26.0, *)) {
+    _toolbarBackgroundView.backgroundColor = UIColor.clearColor;
+    _toolbarBackgroundView.layer.backgroundColor = UIColor.clearColor.CGColor;
+    _toolbarContentView.backgroundColor = UIColor.clearColor;
+    _toolbarContentView.layer.backgroundColor = UIColor.clearColor.CGColor;
+    _toolbarPaintView.backgroundColor = UIColor.clearColor;
+    _toolbarPaintView.layer.backgroundColor = UIColor.clearColor.CGColor;
+  }
 }
 
 - (void)stopTracing {

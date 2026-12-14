@@ -569,6 +569,14 @@ static bool BlinkCanReserveV8Cage() {
   UIButton* open = [UIButton buttonWithType:UIButtonTypeSystem];
   [open setTitle:@"Open releases page" forState:UIControlStateNormal];
   open.titleLabel.font = [UIFont boldSystemFontOfSize:17];
+  if (@available(iOS 26.0, *)) {
+    UIButtonConfiguration* glass =
+        [UIButtonConfiguration prominentGlassButtonConfiguration];
+    glass.title = @"Open releases page";
+    glass.baseForegroundColor = UIColor.whiteColor;
+    glass.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    open.configuration = glass;
+  }
   [open addTarget:self
                 action:@selector(openReleases)
       forControlEvents:UIControlEventTouchUpInside];
