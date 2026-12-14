@@ -27,6 +27,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          echo "BLINKER_SEGMENT_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
           if [[ -d /Applications/Xcode_26.6.app ]]; then
             export DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer
           else
@@ -71,8 +72,8 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Install depot_tools, ldid, and ccache
-        id: ccache_setup
+      - name: Install depot_tools and ldid
+        timeout-minutes: 45
         shell: bash
         run: |
           set -euo pipefail
@@ -83,9 +84,21 @@ jobs:
           if ! command -v ldid >/dev/null 2>&1; then
             HOMEBREW_NO_AUTO_UPDATE=1 brew install ldid
           fi
-          if ! command -v ccache >/dev/null 2>&1; then
-            HOMEBREW_NO_AUTO_UPDATE=1 brew install ccache
-          fi
+
+      - name: Install verified ccache macOS binary
+        id: ccache_setup
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARCHIVE="$RUNNER_TEMP/ccache-4.14.4-darwin.tar.gz"
+          curl --fail --location --silent --show-error --retry 3 --connect-timeout 20 --max-time 180 \
+            -o "$ARCHIVE" https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-darwin.tar.gz
+          echo "de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72  $ARCHIVE" | shasum -a 256 --check
+          tar -xzf "$ARCHIVE" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/ccache-4.14.4-darwin/install.sh" --prefix="$RUNNER_TEMP/ccache-install"
+          echo "$RUNNER_TEMP/ccache-install/bin" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/ccache-install/bin:$PATH"
           mkdir -p "$RUNNER_TEMP/blinker-ccache"
           {
             echo "CCACHE_DIR=$RUNNER_TEMP/blinker-ccache"
@@ -134,14 +147,21 @@ jobs:
           import signal
           import subprocess
           import sys
+          import time
 
+          elapsed = time.time() - int(os.environ["BLINKER_SEGMENT_START_EPOCH"])
+          # Leave at least 45 minutes of the six-hour job limit for cache save and cleanup.
+          budget = min(4 * 60 * 60, 315 * 60 - elapsed)
+          if budget < 5 * 60:
+              print("Insufficient job time remains to start a useful build segment.", flush=True)
+              sys.exit(1)
           command = ["autoninja", "-C", "out/blink15", "-j", "2", "content_shell"]
-          print("Running:", " ".join(command), flush=True)
+          print("Running:", " ".join(command), f"(budget: {int(budget)} seconds)", flush=True)
           process = subprocess.Popen(command, start_new_session=True)
           try:
-              result = process.wait(timeout=4 * 60 * 60)
+              result = process.wait(timeout=budget)
           except subprocess.TimeoutExpired:
-              print("This segment reached its four-hour compile window; stopping Ninja for cache save and next segment.", flush=True)
+              print("This segment reached its compile time budget; stopping Ninja for cache save and next segment.", flush=True)
               try:
                   os.killpg(process.pid, signal.SIGTERM)
               except ProcessLookupError:
