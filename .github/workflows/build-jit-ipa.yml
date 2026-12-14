@@ -1,6 +1,11 @@
 name: Build Blinker Fluid JIT IPA
 
 on:
+  push:
+    branches:
+      - feature/liquid-glass-ios26
+    paths:
+      - .github/workflows/build-jit-ipa.yml
   workflow_dispatch:
 
 permissions:
