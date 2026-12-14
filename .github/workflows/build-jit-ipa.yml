@@ -4,8 +4,10 @@ on:
   push:
     branches:
       - feature/liquid-glass-ios26
+      - assist/ipa-ccache
     paths:
       - .github/workflows/build-jit-ipa.yml
+      - .github/workflows/build-jit-ipa-segment.yml
   workflow_dispatch:
 
 permissions:
