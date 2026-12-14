@@ -1,0 +1,82 @@
+name: Build Blinker Fluid JIT IPA (segmented ccache)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  segment_1:
+    name: JIT build segment 1/8
+    uses: ./.github/workflows/build-jit-ipa-segment.yml
+    with:
+      segment: '1'
+
+  segment_2:
+    name: JIT build segment 2/8
+    needs: segment_1
+    if: ${{ needs.segment_1.outputs.complete != 'true' }}
+    uses: ./.github/workflows/build-jit-ipa-segment.yml
+    with:
+      segment: '2'
+
+  segment_3:
+    name: JIT build segment 3/8
+    needs: segment_2
+    if: ${{ needs.segment_2.outputs.complete != 'true' }}
+    uses: ./.github/workflows/build-jit-ipa-segment.yml
+    with:
+      segment: '3'
+
+  segment_4:
+    name: JIT build segment 4/8
+    needs: segment_3
+    if: ${{ needs.segment_3.outputs.complete != 'true' }}
+    uses: ./.github/workflows/build-jit-ipa-segment.yml
+    with:
+      segment: '4'
+
+  segment_5:
+    name: JIT build segment 5/8
+    needs: segment_4
+    if: ${{ needs.segment_4.outputs.complete != 'true' }}
+    uses: ./.github/workflows/build-jit-ipa-segment.yml
+    with:
+      segment: '5'
+
+  segment_6:
+    name: JIT build segment 6/8
+    needs: segment_5
+    if: ${{ needs.segment_5.outputs.complete != 'true' }}
+    uses: ./.github/workflows/build-jit-ipa-segment.yml
+    with:
+      segment: '6'
+
+  segment_7:
+    name: JIT build segment 7/8
+    needs: segment_6
+    if: ${{ needs.segment_6.outputs.complete != 'true' }}
+    uses: ./.github/workflows/build-jit-ipa-segment.yml
+    with:
+      segment: '7'
+
+  segment_8:
+    name: JIT build segment 8/8
+    needs: segment_7
+    if: ${{ needs.segment_7.outputs.complete != 'true' }}
+    uses: ./.github/workflows/build-jit-ipa-segment.yml
+    with:
+      segment: '8'
+
+  incomplete:
+    name: Report incomplete build
+    runs-on: ubuntu-latest
+    needs: segment_8
+    if: ${{ needs.segment_8.result == 'success' && needs.segment_8.outputs.complete != 'true' }}
+    steps:
+      - name: Explain segment cap
+        run: |
+          echo "content_shell was not finished within 8 four-hour segments."
+          echo "No IPA was uploaded; inspect this run's ccache statistics before choosing another approach."
+          exit 1

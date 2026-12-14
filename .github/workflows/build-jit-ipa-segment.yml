@@ -1,0 +1,232 @@
+name: Build Blinker Fluid JIT IPA segment
+
+on:
+  workflow_call:
+    inputs:
+      segment:
+        description: Sequential build segment number
+        required: true
+        type: string
+    outputs:
+      complete:
+        description: Whether content_shell finished in this segment
+        value: ${{ jobs.build.outputs.complete }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Compile segment ${{ inputs.segment }}
+    runs-on: macos-26-intel
+    timeout-minutes: 360
+    outputs:
+      complete: ${{ steps.compile.outputs.complete }}
+    steps:
+      - name: Reclaim runner disk space and verify Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -d /Applications/Xcode_26.6.app ]]; then
+            export DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer
+          else
+            export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+          fi
+          sudo xcode-select -s "$DEVELOPER_DIR"
+          xcodebuild -version
+          SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iOS SDK: $SDK_VERSION"
+          [[ "$SDK_VERSION" == 26.* ]] || { echo "An iOS 26 SDK is required" >&2; exit 1; }
+          ACTIVE_XCODE="$(python3 -c 'import os; print(os.path.realpath(os.environ["DEVELOPER_DIR"]).removesuffix("/Contents/Developer"))')"
+          echo "Keeping Xcode at $ACTIVE_XCODE"
+          for app in /Applications/Xcode_*.app; do
+            [[ -d "$app" ]] || continue
+            APP_REAL="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$app")"
+            if [[ "$APP_REAL" != "$ACTIVE_XCODE" ]]; then
+              echo "Removing unused Xcode: $app"
+              sudo rm -rf "$app"
+            fi
+          done
+          for dir in /Users/runner/Library/Android/sdk /usr/local/share/android-sdk; do
+            if [[ -d "$dir" ]]; then
+              echo "Removing unused Android SDK: $dir"
+              sudo rm -rf "$dir"
+            fi
+          done
+          HOMEBREW_NO_AUTO_UPDATE=1 brew cleanup --prune=all || true
+          echo "Disk after cleanup:"
+          df -h /
+          FREE_KB="$(df -Pk / | awk 'NR==2 {print $4}')"
+          MIN_FREE_KB=$((35 * 1024 * 1024))
+          if (( FREE_KB < MIN_FREE_KB )); then
+            echo "Only $((FREE_KB / 1024 / 1024)) GiB free after cleanup; stopping before the large source sync." >&2
+            exit 1
+          fi
+
+      - name: Check out the requested source overlay
+        uses: actions/checkout@v4
+        with:
+          ref: e0b83bb0c4e08d3330003fce80c7c8939ac4f927
+          path: blinker-overlay
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install depot_tools, ldid, and ccache
+        id: ccache_setup
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth=1 https://chromium.googlesource.com/chromium/tools/depot_tools.git "$RUNNER_TEMP/depot_tools"
+          echo "$RUNNER_TEMP/depot_tools" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/depot_tools/python-bin" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/depot_tools:$RUNNER_TEMP/depot_tools/python-bin:$PATH"
+          if ! command -v ldid >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install ldid
+          fi
+          if ! command -v ccache >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install ccache
+          fi
+          mkdir -p "$RUNNER_TEMP/blinker-ccache"
+          {
+            echo "CCACHE_DIR=$RUNNER_TEMP/blinker-ccache"
+            echo "CCACHE_MAXSIZE=8G"
+          } >> "$GITHUB_ENV"
+          ccache --version
+
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/blinker-ccache
+          key: blinker-ccache-chromium-4d790f9e-${{ github.run_id }}-${{ github.run_attempt }}-segment-${{ inputs.segment }}
+          restore-keys: |
+            blinker-ccache-chromium-4d790f9e-
+
+      - name: Sync pinned Chromium source and overlay
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$RUNNER_TEMP/depot_tools:$RUNNER_TEMP/depot_tools/python-bin:$PATH"
+          mkdir -p "$RUNNER_TEMP/blinker-fluid"
+          cd "$RUNNER_TEMP/blinker-fluid"
+          gclient config --spec='solutions = [{"name": "src", "url": "https://chromium.googlesource.com/chromium/src.git", "managed": False, "custom_deps": {}, "custom_vars": {}}]; target_os = ["ios"]; target_os_only = True'
+          gclient sync --nohooks --no-history --revision src@4d790f9eb4c8abe65b8aaa3feba664e7c734ba56
+          rsync -a "$GITHUB_WORKSPACE/blinker-overlay/src/" src/
+          cd src
+          gclient runhooks
+          mkdir -p out/blink15
+          cp "$GITHUB_WORKSPACE/blinker-overlay/build_args.gn" out/blink15/args.gn
+          printf '\ncc_wrapper = "env CCACHE_SLOPPINESS=time_macros ccache"\n' >> out/blink15/args.gn
+          echo "Disk after source sync and hooks:"
+          df -h /
+          du -sh "$RUNNER_TEMP/blinker-fluid/src" "$RUNNER_TEMP/blinker-fluid/src/out/blink15"
+
+      - name: Build content_shell (Release, no debug symbols; up to 4 hours)
+        id: compile
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DEVELOPER_DIR="$(xcode-select -p)"
+          export PATH="$RUNNER_TEMP/depot_tools:$RUNNER_TEMP/depot_tools/python-bin:$PATH"
+          cd "$RUNNER_TEMP/blinker-fluid/src"
+          gn gen out/blink15
+          python3 - <<'PY'
+          import os
+          import signal
+          import subprocess
+          import sys
+
+          command = ["autoninja", "-C", "out/blink15", "-j", "2", "content_shell"]
+          print("Running:", " ".join(command), flush=True)
+          process = subprocess.Popen(command, start_new_session=True)
+          try:
+              result = process.wait(timeout=4 * 60 * 60)
+          except subprocess.TimeoutExpired:
+              print("This segment reached its four-hour compile window; stopping Ninja for cache save and next segment.", flush=True)
+              try:
+                  os.killpg(process.pid, signal.SIGTERM)
+              except ProcessLookupError:
+                  pass
+              try:
+                  result = process.wait(timeout=60)
+              except subprocess.TimeoutExpired:
+                  try:
+                      os.killpg(process.pid, signal.SIGKILL)
+                  except ProcessLookupError:
+                      pass
+                  result = process.wait()
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                  output.write("complete=false\n")
+              sys.exit(0)
+
+          if result != 0:
+              sys.exit(result)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write("complete=true\n")
+          PY
+
+      - name: Show ccache statistics
+        if: always() && steps.ccache_setup.outcome == 'success'
+        shell: bash
+        run: |
+          ccache --show-stats || true
+          du -sh "$CCACHE_DIR" || true
+
+      - name: Save compiler cache for the next segment
+        if: always() && steps.ccache_setup.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/blinker-ccache
+          key: blinker-ccache-chromium-4d790f9e-${{ github.run_id }}-${{ github.run_attempt }}-segment-${{ inputs.segment }}
+
+      - name: Package the JIT IPA
+        if: steps.compile.outputs.complete == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/blinker-fluid/src/out/blink15/content_shell.app"
+          IPA="$GITHUB_WORKSPACE/output/Blinker Fluid v.0.3.2 JIT.ipa"
+          VERSION=0.3.2
+          mkdir -p "$GITHUB_WORKSPACE/output"
+          WORK="$(mktemp -d "$RUNNER_TEMP/blinker-package.XXXXXX")"
+          mkdir -p "$WORK/Payload"
+          cp -R "$APP" "$WORK/Payload/"
+          APP="$WORK/Payload/content_shell.app"
+          PLIST="$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier com.nodesclock.blinkerfluid.jit' "$PLIST"
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleName Blinker Fluid JIT' "$PLIST"
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName Blinker Fluid JIT' "$PLIST"
+          /usr/libexec/PlistBuddy -c 'Set :MinimumOSVersion 14.0' "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" "$PLIST"
+          cat > "$RUNNER_TEMP/blinker.ent" <<'ENT'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>com.apple.developer.kernel.extended-virtual-addressing</key>
+            <true/>
+            <key>com.apple.developer.kernel.increased-memory-limit</key>
+            <true/>
+            <key>get-task-allow</key>
+            <true/>
+          </dict>
+          </plist>
+          ENT
+          for framework in "$APP"/Frameworks/*.framework; do
+            binary="$framework/$(basename "$framework" .framework)"
+            [[ -f "$binary" ]] && ldid -S "$binary"
+          done
+          ldid -S"$RUNNER_TEMP/blinker.ent" "$APP/content_shell"
+          (cd "$WORK" && zip -q9 -r "$IPA" Payload)
+          rm -rf "$WORK"
+          ls -lh "$IPA"
+          unzip -t "$IPA"
+
+      - name: Upload JIT IPA artifact
+        if: steps.compile.outputs.complete == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: blinker-fluid-jit-ipa
+          path: output/*.ipa
+          if-no-files-found: error
+          retention-days: 14
