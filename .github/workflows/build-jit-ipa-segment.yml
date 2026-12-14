@@ -96,7 +96,7 @@ jobs:
             -o "$ARCHIVE" https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-darwin.tar.gz
           echo "de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72  $ARCHIVE" | shasum -a 256 --check
           tar -xzf "$ARCHIVE" -C "$RUNNER_TEMP"
-          "$RUNNER_TEMP/ccache-4.14.4-darwin/install.sh" --prefix="$RUNNER_TEMP/ccache-install"
+          PYTHON=/usr/bin/python3 "$RUNNER_TEMP/ccache-4.14.4-darwin/install.sh" --prefix="$RUNNER_TEMP/ccache-install"
           echo "$RUNNER_TEMP/ccache-install/bin" >> "$GITHUB_PATH"
           export PATH="$RUNNER_TEMP/ccache-install/bin:$PATH"
           mkdir -p "$RUNNER_TEMP/blinker-ccache"
