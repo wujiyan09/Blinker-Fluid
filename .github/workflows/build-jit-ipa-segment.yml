@@ -104,6 +104,18 @@ jobs:
           df -h /
           du -sh "$RUNNER_TEMP/blinker-fluid/src" "$RUNNER_TEMP/blinker-fluid/src/out/blink15"
 
+      - name: Normalize source mtimes for cached build outputs
+        if: steps.sync.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC="$RUNNER_TEMP/blinker-fluid/src"
+          find "$SRC" \
+            \( -path "$SRC/out" -o -name .git \) -prune -o \
+            -type f -exec touch -t 202001010000 {} +
+          echo "Pinned source file mtimes to 2020-01-01 for the identical cached source revision."
+          stat -f "Sample source mtime: %Sm" -t "%Y-%m-%d %H:%M:%S" "$SRC/base/BUILD.gn"
+
       - name: Restore prior Ninja build directory
         id: ninja_cache
         uses: actions/cache/restore@v4
@@ -112,6 +124,7 @@ jobs:
           key: blinker-out-v1-macos26intel-xcode26.6-sdk26-content_shell-chromium-4d790f9e-overlay-e0b83bb0-${{ hashFiles('blinker-overlay/build_args.gn') }}-${{ github.run_id }}-${{ github.run_attempt }}-segment-${{ inputs.segment }}
           restore-keys: |
             blinker-out-v1-macos26intel-xcode26.6-sdk26-content_shell-chromium-4d790f9e-overlay-e0b83bb0-${{ hashFiles('blinker-overlay/build_args.gn') }}-${{ github.run_id }}-${{ github.run_attempt }}-segment-
+            blinker-out-v1-macos26intel-xcode26.6-sdk26-content_shell-chromium-4d790f9e-overlay-e0b83bb0-${{ hashFiles('blinker-overlay/build_args.gn') }}-
 
       - name: Verify restored Ninja state and disk space
         if: steps.sync.outcome == 'success'
@@ -129,6 +142,12 @@ jobs:
             fi
           done
           if [[ -d "$BUILD/obj" ]]; then du -sh "$BUILD/obj"; fi
+          SAMPLE_SRC="$RUNNER_TEMP/blinker-fluid/src/base/allocator/partition_allocator/src/partition_alloc/allocator_core/partition_address_space.cc"
+          SAMPLE_OBJ="$BUILD/obj/base/allocator/partition_allocator/src/partition_alloc/allocator_core/partition_address_space.o"
+          if [[ -f "$SAMPLE_SRC" && -f "$SAMPLE_OBJ" ]]; then
+            stat -f "Sample source mtime: %Sm" -t "%Y-%m-%d %H:%M:%S" "$SAMPLE_SRC"
+            stat -f "Restored object mtime: %Sm" -t "%Y-%m-%d %H:%M:%S" "$SAMPLE_OBJ"
+          fi
           echo "Disk after build-state restore:"
           df -h "$RUNNER_TEMP"
 
