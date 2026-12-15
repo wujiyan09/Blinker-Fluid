@@ -85,36 +85,8 @@ jobs:
             HOMEBREW_NO_AUTO_UPDATE=1 brew install ldid
           fi
 
-      - name: Install verified ccache macOS binary
-        id: ccache_setup
-        timeout-minutes: 10
-        shell: bash
-        run: |
-          set -euo pipefail
-          ARCHIVE="$RUNNER_TEMP/ccache-4.14.4-darwin.tar.gz"
-          curl --fail --location --silent --show-error --retry 3 --connect-timeout 20 --max-time 180 \
-            -o "$ARCHIVE" https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-darwin.tar.gz
-          echo "de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72  $ARCHIVE" | shasum -a 256 --check
-          tar -xzf "$ARCHIVE" -C "$RUNNER_TEMP"
-          PYTHON=/usr/bin/python3 "$RUNNER_TEMP/ccache-4.14.4-darwin/install.sh" --prefix="$RUNNER_TEMP/ccache-install"
-          echo "$RUNNER_TEMP/ccache-install/bin" >> "$GITHUB_PATH"
-          export PATH="$RUNNER_TEMP/ccache-install/bin:$PATH"
-          mkdir -p "$RUNNER_TEMP/blinker-ccache"
-          {
-            echo "CCACHE_DIR=$RUNNER_TEMP/blinker-ccache"
-            echo "CCACHE_MAXSIZE=8G"
-          } >> "$GITHUB_ENV"
-          ccache --version
-
-      - name: Restore compiler cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/blinker-ccache
-          key: blinker-ccache-chromium-4d790f9e-${{ github.run_id }}-${{ github.run_attempt }}-segment-${{ inputs.segment }}
-          restore-keys: |
-            blinker-ccache-chromium-4d790f9e-
-
       - name: Sync pinned Chromium source and overlay
+        id: sync
         shell: bash
         run: |
           set -euo pipefail
@@ -128,10 +100,37 @@ jobs:
           gclient runhooks
           mkdir -p out/blink15
           cp "$GITHUB_WORKSPACE/blinker-overlay/build_args.gn" out/blink15/args.gn
-          printf '\ncc_wrapper = "env CCACHE_SLOPPINESS=time_macros ccache"\n' >> out/blink15/args.gn
           echo "Disk after source sync and hooks:"
           df -h /
           du -sh "$RUNNER_TEMP/blinker-fluid/src" "$RUNNER_TEMP/blinker-fluid/src/out/blink15"
+
+      - name: Restore prior Ninja build directory
+        id: ninja_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/blinker-fluid/src/out/blink15
+          key: blinker-out-v1-macos26intel-xcode26.6-sdk26-content_shell-chromium-4d790f9e-overlay-e0b83bb0-${{ hashFiles('blinker-overlay/build_args.gn') }}-${{ github.run_id }}-${{ github.run_attempt }}-segment-${{ inputs.segment }}
+          restore-keys: |
+            blinker-out-v1-macos26intel-xcode26.6-sdk26-content_shell-chromium-4d790f9e-overlay-e0b83bb0-${{ hashFiles('blinker-overlay/build_args.gn') }}-${{ github.run_id }}-${{ github.run_attempt }}-segment-
+
+      - name: Verify restored Ninja state and disk space
+        if: steps.sync.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD="$RUNNER_TEMP/blinker-fluid/src/out/blink15"
+          echo "Ninja build directory size:"
+          du -sh "$BUILD"
+          for state in .ninja_log .ninja_deps; do
+            if [[ -s "$BUILD/$state" ]]; then
+              ls -lh "$BUILD/$state"
+            else
+              echo "$state is not present yet"
+            fi
+          done
+          if [[ -d "$BUILD/obj" ]]; then du -sh "$BUILD/obj"; fi
+          echo "Disk after build-state restore:"
+          df -h "$RUNNER_TEMP"
 
       - name: Build content_shell (Release, no debug symbols; up to 4 hours)
         id: compile
@@ -184,19 +183,12 @@ jobs:
               output.write("complete=true\n")
           PY
 
-      - name: Show ccache statistics
-        if: always() && steps.ccache_setup.outcome == 'success'
-        shell: bash
-        run: |
-          ccache --show-stats || true
-          du -sh "$CCACHE_DIR" || true
-
-      - name: Save compiler cache for the next segment
-        if: always() && steps.ccache_setup.outcome == 'success'
+      - name: Save Ninja build directory for the next segment
+        if: always() && steps.sync.outcome == 'success'
         uses: actions/cache/save@v4
         with:
-          path: ${{ runner.temp }}/blinker-ccache
-          key: blinker-ccache-chromium-4d790f9e-${{ github.run_id }}-${{ github.run_attempt }}-segment-${{ inputs.segment }}
+          path: ${{ runner.temp }}/blinker-fluid/src/out/blink15
+          key: blinker-out-v1-macos26intel-xcode26.6-sdk26-content_shell-chromium-4d790f9e-overlay-e0b83bb0-${{ hashFiles('blinker-overlay/build_args.gn') }}-${{ github.run_id }}-${{ github.run_attempt }}-segment-${{ inputs.segment }}
 
       - name: Package the JIT IPA
         if: steps.compile.outputs.complete == 'true'
